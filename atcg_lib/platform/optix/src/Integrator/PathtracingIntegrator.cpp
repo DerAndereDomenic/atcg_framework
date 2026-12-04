@@ -106,7 +106,7 @@ void PathtracingIntegrator::generateRays(Dictionary& in_out_dictionary)
 
     params.surface_trace_params = _pipeline->getRay(0, _surface_miss_index, false);
 
-    _launch_params.upload(&params);
+    _launch_params.upload_async(&params, torch_stream);
 
     _pipeline->launch((CUdeviceptr)_launch_params.get(),
                       sizeof(PathtracingParams),

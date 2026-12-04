@@ -107,7 +107,7 @@ void VolPathtracingIntegrator::generateRays(Dictionary& in_out_dictionary)
     params.use_rr        = _use_rr;
     params.max_depth     = _max_depth;
 
-    _launch_params.upload(&params);
+    _launch_params.upload_async(&params, torch_stream);
 
     _pipeline->launch((CUdeviceptr)_launch_params.get(),
                       sizeof(VolPathtracingParams),

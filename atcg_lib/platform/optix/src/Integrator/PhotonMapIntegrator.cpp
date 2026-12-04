@@ -110,7 +110,7 @@ void PhotonMapIntegrator::tracePhotons()
     params.photon_data   = _photon_data.get();
     params.photon_bounds = _photon_bounds.get();
     int zero             = 0;
-    _photon_index.upload(&zero);
+    _photon_index.upload_async(&zero, torch_stream);
     params.photon_index       = _photon_index.get();
     params.max_num_photons    = _max_num_photons;
     params.photons_per_launch = ((_max_num_photons) / (_max_photon_depth));
@@ -119,7 +119,7 @@ void PhotonMapIntegrator::tracePhotons()
     params.max_photon_depth   = _max_photon_depth;
     params.max_camera_depth   = _max_camera_depth;
 
-    _launch_params.upload(&params);
+    _launch_params.upload_async(&params, torch_stream);
 
     _pipeline->launch((CUdeviceptr)_launch_params.get(),
                       sizeof(PhotonMapParams),
@@ -136,10 +136,11 @@ void PhotonMapIntegrator::tracePhotons()
 
 void PhotonMapIntegrator::buildPhotonMap()
 {
+    auto torch_stream = at::cuda::getCurrentCUDAStream();
     int num_photons;
     _photon_index.download(&num_photons);
     atcg::build3fBVH(_photon_bvh, _photon_bounds.get(), num_photons);
-    _device_photon_bvh.upload(&_photon_bvh);
+    _device_photon_bvh.upload_async(&_photon_bvh, torch_stream);
 }
 
 
@@ -185,7 +186,7 @@ void PhotonMapIntegrator::generateRays(Dictionary& in_out_dictionary)
     params.max_photon_depth   = _max_photon_depth;
     params.max_camera_depth   = _max_camera_depth;
 
-    _launch_params.upload(&params);
+    _launch_params.upload_async(&params, torch_stream);
 
     _pipeline->launch((CUdeviceptr)_launch_params.get(),
                       sizeof(PhotonMapParams),
