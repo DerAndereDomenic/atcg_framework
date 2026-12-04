@@ -5,7 +5,6 @@
 
 #include <memory>
 #include <cstring>
-#include <cstdlib>
 
 namespace atcg
 {
@@ -68,8 +67,60 @@ struct host_allocator
      * @param dst The device destination pointer
      * @param src The device source pointer
      * @param n The number of bytes to copy
+     * @param stream The CUDA stream to use
      */
-    void memcpy_dev2dev(void* dst, const void* src, std::size_t n) { memcpy_host2host(dst, src, n); }
+    void memcpy_dev2dev(void* dst, const void* src, std::size_t n, cudaStream stream = 0)
+    {
+        memcpy_host2host(dst, src, n);
+    }
+
+    /**
+     * @brief Performs a memcopy from host to host asynchronously
+     * @param dst The host destination pointer
+     * @param src The host source pointer
+     * @param n The number of bytes to copy
+     * @param stream The CUDA stream to use
+     */
+    void memcpy_host2host_async(void* dst, const void* src, std::size_t n, cudaStream stream = 0)
+    {
+        memcpy_host2host(dst, src, n);
+    }
+
+    /**
+     * @brief Performs a memcopy from device to host asynchronously
+     * @param dst The device destination pointer
+     * @param src The host source pointer
+     * @param n The number of bytes to copy
+     * @param stream The CUDA stream to use
+     */
+    void memcpy_dev2host_async(void* dst, const void* src, std::size_t n, cudaStream stream = 0)
+    {
+        memcpy_host2host(dst, src, n);
+    }
+
+    /**
+     * @brief Performs a memcopy from host to device asynchronously
+     * @param dst The device destination pointer
+     * @param src The host source pointer
+     * @param n The number of bytes to copy
+     * @param stream The CUDA stream to use
+     */
+    void memcpy_host2dev_async(void* dst, const void* src, std::size_t n, cudaStream stream = 0)
+    {
+        memcpy_host2host(dst, src, n);
+    }
+
+    /**
+     * @brief Performs a memcopy from device to device asynchronously
+     * @param dst The device destination pointer
+     * @param src The device source pointer
+     * @param n The number of bytes to copy
+     * @param stream The CUDA stream to use
+     */
+    void memcpy_dev2dev_async(void* dst, const void* src, std::size_t n, cudaStream stream = 0)
+    {
+        memcpy_host2host(dst, src, n);
+    }
 
     inline static std::size_t bytes_allocated   = 0;
     inline static std::size_t bytes_deallocated = 0;
@@ -148,6 +199,54 @@ struct device_allocator
     void memcpy_dev2dev(void* dst, const void* src, std::size_t n)
     {
         CUDA_SAFE_CALL(cudaMemcpy(dst, src, n, cudaMemcpyDeviceToDevice));
+    }
+
+    /**
+     * @brief Performs a memcopy from host to host
+     * @param dst The host destination pointer
+     * @param src The host source pointer
+     * @param n The number of bytes to copy
+     * @param stream The CUDA stream to use
+     */
+    void memcpy_host2host_async(void* dst, const void* src, std::size_t n, cudaStream stream = 0)
+    {
+        CUDA_SAFE_CALL(cudaMemcpyAsync(dst, src, n, cudaMemcpyHostToHost, stream));
+    }
+
+    /**
+     * @brief Performs a memcopy from device to host
+     * @param dst The device destination pointer
+     * @param src The host source pointer
+     * @param n The number of bytes to copy
+     * @param stream The CUDA stream to use
+     */
+    void memcpy_dev2host_async(void* dst, const void* src, std::size_t n, cudaStream stream = 0)
+    {
+        CUDA_SAFE_CALL(cudaMemcpyAsync(dst, src, n, cudaMemcpyDeviceToHost, stream));
+    }
+
+    /**
+     * @brief Performs a memcopy from host to device
+     * @param dst The device destination pointer
+     * @param src The host source pointer
+     * @param n The number of bytes to copy
+     * @param stream The CUDA stream to use
+     */
+    void memcpy_host2dev_async(void* dst, const void* src, std::size_t n, cudaStream stream = 0)
+    {
+        CUDA_SAFE_CALL(cudaMemcpyAsync(dst, src, n, cudaMemcpyHostToDevice, stream));
+    }
+
+    /**
+     * @brief Performs a memcopy from device to device
+     * @param dst The device destination pointer
+     * @param src The device source pointer
+     * @param n The number of bytes to copy
+     * @param stream The CUDA stream to use
+     */
+    void memcpy_dev2dev_async(void* dst, const void* src, std::size_t n, cudaStream stream = 0)
+    {
+        CUDA_SAFE_CALL(cudaMemcpyAsync(dst, src, n, cudaMemcpyDeviceToDevice, stream));
     }
 
     inline static std::size_t bytes_allocated   = 0;
@@ -237,6 +336,23 @@ public:
     }
 
     /**
+     * @brief Upload data onto the device asynchronously.
+     * Will allocate n bytes if the buffer is too small.
+     * @note For CPU backend, a memory copy is performed
+     *
+     * @param host_data The data to upload
+     * @param n The size to be uploaded in bytes
+     * @param stream The CUDA stream to use
+     */
+    void upload_async(const void* host_data, std::size_t n, cudaStream stream = 0)
+    {
+        if(!create(n)) return;
+        _size = n;
+        allocator alloc;
+        alloc.memcpy_host2dev_async(_buffer, host_data, n, stream);
+    }
+
+    /**
      * @brief Download data from the device.
      * @note For CPU backed, a memory copy is performed
      *
@@ -250,7 +366,21 @@ public:
     }
 
     /**
-     * @brief Copy data on the device
+     * @brief Download data from the device asynchronously.
+     * @note For CPU backed, a memory copy is performed
+     *
+     * @param host_data Pointer to where the data should be written to
+     * @param n The size to be copied in bytes
+     * @param stream The CUDA stream to use
+     */
+    void download_async(void* host_data, std::size_t n, cudaStream stream = 0)
+    {
+        allocator alloc;
+        alloc.memcpy_dev2host_async(host_data, _buffer, n, stream);
+    }
+
+    /**
+     * @brief Copy data on the device asynchronously.
      *
      * @param data The data to copy from
      * @param n The size to be copied in bytes
@@ -260,6 +390,20 @@ public:
     {
         allocator alloc;
         alloc.memcpy_dev2dev(_buffer, src_data, n);
+    }
+
+    /**
+     * @brief Copy data on the device asynchronously.
+     *
+     * @param data The data to copy from
+     * @param n The size to be copied in bytes
+     * @param stream The CUDA stream to use
+     *
+     */
+    void copy_async(const void* src_data, std::size_t n, cudaStream stream = 0)
+    {
+        allocator alloc;
+        alloc.memcpy_dev2dev_async(_buffer, src_data, n, stream);
     }
 
     /**
@@ -423,6 +567,18 @@ public:
     }
 
     /**
+     * @brief Upload the data.
+     * Copies buffer->size() many elements.
+     *
+     * @param host_data The source host buffer
+     * @param stream The CUDA stream to use
+     */
+    void upload_async(T* host_data, cudaStream stream = 0)
+    {
+        _container->upload_async(reinterpret_cast<void*>(host_data), std::max(sizeof(T), _container->size()), stream);
+    }
+
+    /**
      * @brief Download the data.
      * Copies buffer->size() many elements.
      *
@@ -431,6 +587,18 @@ public:
     void download(T* host_data)
     {
         _container->download(reinterpret_cast<void*>(host_data), std::max(sizeof(T), _container->size()));
+    }
+
+    /**
+     * @brief Download the data.
+     * Copies buffer->size() many elements.
+     *
+     * @param host_data The target host buffer
+     * @param stream The CUDA stream to use
+     */
+    void download_async(T* host_data, cudaStream stream = 0)
+    {
+        _container->download_async(reinterpret_cast<void*>(host_data), std::max(sizeof(T), _container->size()), stream);
     }
 
     /**
@@ -445,12 +613,36 @@ public:
     }
 
     /**
+     * @brief Copy to the buffer
+     * Copies buffer->size() many elements.
+     *
+     * @param src_data The source buffer
+     * @param stream The CUDA stream to use
+     */
+    void copy_async(T* src_data, cudaStream stream = 0)
+    {
+        _container->copy_async(reinterpret_cast<void*>(src_data), std::max(sizeof(T), _container->size()), stream);
+    }
+
+    /**
      * @brief Copy to the buffer.
      * This allocates src.size() many objects. *this has to be the correct size beforehand
      *
      * @param src The source pointer
      */
     void copy(const DevicePointer<T, allocator>& src) { _container->copy(src.get(), sizeof(T)); }
+
+    /**
+     * @brief Copy to the buffer.
+     * This allocates src.size() many objects. *this has to be the correct size beforehand
+     *
+     * @param src The source pointer
+     * @param stream The CUDA stream to use
+     */
+    void copy_async(const DevicePointer<T, allocator>& src, cudaStream stream = 0)
+    {
+        _container->copy(src.get(), sizeof(T), stream);
+    }
 
     /**
      * @brief Reset this shared_ptr, i.e. decrement the ref counter of the underlying shared_ptr
@@ -636,11 +828,35 @@ public:
 
     /**
      * @brief Upload the data.
+     * Copies buffer->size() many elements.
+     *
+     * @param host_data The source host buffer
+     * @param stream The CUDA stream to use
+     */
+    void upload_async(T* host_data, cudaStream stream = 0)
+    {
+        _container->upload_async(reinterpret_cast<void*>(host_data), _container->size(), stream);
+    }
+
+    /**
+     * @brief Upload the data.
      *
      * @param host_data The source host buffer
      * @param n The number of elements
      */
     void upload(T* host_data, size_t n) { _container->upload(reinterpret_cast<void*>(host_data), sizeof(T) * n); }
+
+    /**
+     * @brief Upload the data.
+     *
+     * @param host_data The source host buffer
+     * @param n The number of elements
+     * @param stream The CUDA stream to use
+     */
+    void upload_async(T* host_data, size_t n, cudaStream stream = 0)
+    {
+        _container->upload_async(reinterpret_cast<void*>(host_data), sizeof(T) * n, stream);
+    }
 
     /**
      * @brief Download the data.
@@ -652,11 +868,35 @@ public:
 
     /**
      * @brief Download the data.
+     * Copies buffer->size() many elements.
+     *
+     * @param host_data The target host buffer
+     * @param stream The CUDA stream to use
+     */
+    void download_async(T* host_data, cudaStream stream = 0)
+    {
+        _container->download_async(reinterpret_cast<void*>(host_data), _container->size(), stream);
+    }
+
+    /**
+     * @brief Download the data.
      *
      * @param host_data The target host buffer
      * @param n The number of elements
      */
     void download(T* host_data, size_t n) { _container->download(reinterpret_cast<void*>(host_data), sizeof(T) * n); }
+
+    /**
+     * @brief Download the data.
+     *
+     * @param host_data The target host buffer
+     * @param n The number of elements
+     * @param stream The CUDA stream to use
+     */
+    void download_async(T* host_data, size_t n, cudaStream stream = 0)
+    {
+        _container->download_async(reinterpret_cast<void*>(host_data), sizeof(T) * n, stream);
+    }
 
     /**
      * @brief Copy to the buffer
@@ -668,11 +908,35 @@ public:
 
     /**
      * @brief Copy to the buffer
+     * Copies buffer->size() many elements.
+     *
+     * @param src_data The source buffer
+     * @param stream The CUDA stream to use
+     */
+    void copy_async(T* src_data, cudaStream stream = 0)
+    {
+        _container->copy(reinterpret_cast<void*>(src_data), _container->size(), stream);
+    }
+
+    /**
+     * @brief Copy to the buffer
      *
      * @param src_data The source buffer
      * @param n The number of elements
      */
     void copy(T* src_data, std::size_t n) { _container->copy(reinterpret_cast<void*>(src_data), sizeof(T) * n); }
+
+    /**
+     * @brief Copy to the buffer
+     *
+     * @param src_data The source buffer
+     * @param n The number of elements
+     * @param stream The CUDA stream to use
+     */
+    void copy_async(T* src_data, std::size_t n, cudaStream stream = 0)
+    {
+        _container->copy_async(reinterpret_cast<void*>(src_data), sizeof(T) * n, stream);
+    }
 
     /**
      * @brief Copy to the buffer.
@@ -681,6 +945,18 @@ public:
      * @param src The source pointer
      */
     void copy(const MemoryBuffer<T, allocator>& src) { _container->copy(src.get(), src.size() * sizeof(T)); }
+
+    /**
+     * @brief Copy to the buffer.
+     * This allocates src.size() many objects. *this has to be the correct size beforehand
+     *
+     * @param src The source pointer
+     * @param stream The CUDA stream to use
+     */
+    void copy_async(const MemoryBuffer<T, allocator>& src, cudaStream stream = 0)
+    {
+        _container->copy_async(src.get(), src.size() * sizeof(T), stream);
+    }
 
     /**
      * @brief Reset this shared_ptr, i.e. decrement the ref counter of the underlying shared_ptr
