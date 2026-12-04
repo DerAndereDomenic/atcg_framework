@@ -110,13 +110,26 @@ public:
      */
     TraceParameters getRay(const uint32_t ray_type_index, const uint32_t miss_index, bool occlusion = false) const;
 
+    /**
+     * @brief Launch the pipeline
+     *
+     * @param params The parameters for the pipeline
+     * @param params_size The size of the parameters
+     * @param sbt The shader binding table
+     * @param width The width of the image
+     * @param height The height of the image
+     * @param depth The depth of the image
+     * @param stream The CUDA stream to use
+     * @param synchronize Whether to synchronize the stream after launch
+     */
     void launch(CUdeviceptr params,
                 size_t params_size,
                 const OptixShaderBindingTable* sbt,
                 size_t width,
                 size_t height,
                 size_t depth,
-                CUstream stream = nullptr);
+                CUstream stream  = nullptr,
+                bool synchronize = true) const;
 
 private:
     class Impl;

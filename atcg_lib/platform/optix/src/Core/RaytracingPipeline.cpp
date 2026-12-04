@@ -478,11 +478,15 @@ void RayTracingPipeline::launch(CUdeviceptr params,
                                 size_t width,
                                 size_t height,
                                 size_t depth,
-                                CUstream stream)
+                                CUstream stream,
+                                bool synchronize) const
 {
     OPTIX_CHECK(optixLaunch(getPipeline(), stream, params, params_size, sbt, width, height, depth));
 
-    CUDA_SAFE_CALL(cudaStreamSynchronize(nullptr));
+    if(synchronize)
+    {
+        CUDA_SAFE_CALL(cudaStreamSynchronize(nullptr));
+    }
 }
 
 }    // namespace atcg

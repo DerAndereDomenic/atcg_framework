@@ -13,6 +13,8 @@
 #include <Emitter/MeshEmitter.h>
 #include <Scene/SceneAdapter.h>
 #include <DataStructure/cuBQL.h>
+#include <c10/cuda/CUDAGuard.h>
+#include <c10/cuda/CUDAStream.h>
 
 #include <optix_stubs.h>
 
@@ -91,6 +93,7 @@ void PhotonMapIntegrator::generateNewPhotonMap()
 
 void PhotonMapIntegrator::tracePhotons()
 {
+    auto torch_stream = at::cuda::getCurrentCUDAStream();
     PhotonMapParams params;
 
     params.handle = _optix_scene->getIAS()->getTraversableHandle();
@@ -118,16 +121,13 @@ void PhotonMapIntegrator::tracePhotons()
 
     _launch_params.upload(&params);
 
-    OPTIX_CHECK(optixLaunch(_pipeline->getPipeline(),
-                            nullptr,
-                            (CUdeviceptr)_launch_params.get(),
-                            sizeof(PhotonMapParams),
-                            _sbt->getSBT(_raygen_sample_photons_index),
-                            params.photons_per_launch,
-                            1,
-                            1));    // depth
-
-    CUDA_SAFE_CALL(cudaStreamSynchronize(nullptr));
+    _pipeline->launch((CUdeviceptr)_launch_params.get(),
+                      sizeof(PhotonMapParams),
+                      _sbt->getSBT(_raygen_sample_photons_index),
+                      params.photons_per_launch,
+                      1,
+                      1,
+                      torch_stream);    // depth
 
     // int generated_photons = 0;
     // _photon_index.download(&generated_photons);
@@ -145,6 +145,7 @@ void PhotonMapIntegrator::buildPhotonMap()
 
 void PhotonMapIntegrator::generateRays(Dictionary& in_out_dictionary)
 {
+    auto torch_stream = at::cuda::getCurrentCUDAStream();
     // Generate a new PM for each frame for PPM
     generateNewPhotonMap();
 
@@ -186,16 +187,13 @@ void PhotonMapIntegrator::generateRays(Dictionary& in_out_dictionary)
 
     _launch_params.upload(&params);
 
-    OPTIX_CHECK(optixLaunch(_pipeline->getPipeline(),
-                            nullptr,
-                            (CUdeviceptr)_launch_params.get(),
-                            sizeof(PhotonMapParams),
-                            _sbt->getSBT(_raygen_index),
-                            width,
-                            height,
-                            1));    // depth
-
-    CUDA_SAFE_CALL(cudaStreamSynchronize(nullptr));
+    _pipeline->launch((CUdeviceptr)_launch_params.get(),
+                      sizeof(PhotonMapParams),
+                      _sbt->getSBT(_raygen_index),
+                      width,
+                      height,
+                      1,
+                      torch_stream);
 
     torch::Tensor output_tensor = _optix_scene->getSensor()->getFilm()->develop();
     in_out_dictionary.setValue("output", output_tensor);

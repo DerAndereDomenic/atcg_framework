@@ -12,6 +12,8 @@
 #include <DataStructure/WorkerPool.h>
 #include <Emitter/MeshEmitter.h>
 #include <Scene/SceneAdapter.h>
+#include <c10/cuda/CUDAGuard.h>
+#include <c10/cuda/CUDAStream.h>
 
 #include <optix_stubs.h>
 
@@ -75,6 +77,8 @@ void VolPathtracingIntegrator::reset()
 
 void VolPathtracingIntegrator::generateRays(Dictionary& in_out_dictionary)
 {
+    auto torch_stream = at::cuda::getCurrentCUDAStream();
+
     uint32_t width  = _optix_scene->getSensor()->getFilm()->getWidth();
     uint32_t height = _optix_scene->getSensor()->getFilm()->getHeight();
 
@@ -105,16 +109,13 @@ void VolPathtracingIntegrator::generateRays(Dictionary& in_out_dictionary)
 
     _launch_params.upload(&params);
 
-    OPTIX_CHECK(optixLaunch(_pipeline->getPipeline(),
-                            nullptr,
-                            (CUdeviceptr)_launch_params.get(),
-                            sizeof(VolPathtracingParams),
-                            _sbt->getSBT(_raygen_index),
-                            width,
-                            height,
-                            1));    // depth
-
-    CUDA_SAFE_CALL(cudaStreamSynchronize(nullptr));
+    _pipeline->launch((CUdeviceptr)_launch_params.get(),
+                      sizeof(VolPathtracingParams),
+                      _sbt->getSBT(_raygen_index),
+                      width,
+                      height,
+                      1,
+                      torch_stream);    // depth
 
     torch::Tensor output_tensor = _optix_scene->getSensor()->getFilm()->develop();
     in_out_dictionary.setValue("output", output_tensor);

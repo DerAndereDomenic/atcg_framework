@@ -109,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - GUI: `PluginPanel`, `ImGuiLayer`, and the asset selection and drag & drop helpers
   - scripting: the `ScriptBase`/`ScriptEngineBase` base classes
   - many missing methods, fields and default arguments of already bound classes
+  - Added flag to synchronize pipeline launches
 
 ### Changed
 
@@ -249,6 +250,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `ImGui.Text` with `%` in the text
   - out-of-bounds reads in `ImGui.plot`, the `Network` read/write helpers and the glm array constructors
   - `Network` calls holding the GIL while blocking
+  - RaytracingPipelines are no longer synchronized by default
 
 ## [0.2.1-beta]
 
