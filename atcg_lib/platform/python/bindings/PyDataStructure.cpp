@@ -212,30 +212,15 @@ void bindDataStructure(BindingContext& ctx)
                 .def("unmapAllDevicePointers", &atcg::Graph::unmapAllDevicePointers)
                 .def("unmapAllPointers", &atcg::Graph::unmapAllPointers);
 
-            m.def(
-                "read_any",
-                [](const std::string& path) { return atcg::IO::read_any(path); },
-                "path"_a);
+            m.def("read_any", [](const std::string& path) { return atcg::IO::read_any(path); }, "path"_a);
 
-            m.def(
-                "read_mesh",
-                [](const std::string& path) { return atcg::IO::read_mesh(path); },
-                "path"_a);
+            m.def("read_mesh", [](const std::string& path) { return atcg::IO::read_mesh(path); }, "path"_a);
 
-            m.def(
-                "read_pointcloud",
-                [](const std::string& path) { return atcg::IO::read_pointcloud(path); },
-                "path"_a);
+            m.def("read_pointcloud", [](const std::string& path) { return atcg::IO::read_pointcloud(path); }, "path"_a);
 
-            m.def(
-                "read_lines",
-                [](const std::string& path) { return atcg::IO::read_lines(path); },
-                "path"_a);
+            m.def("read_lines", [](const std::string& path) { return atcg::IO::read_lines(path); }, "path"_a);
 
-            m.def(
-                "read_scene",
-                [](const std::string& path) { return atcg::IO::read_scene(path); },
-                "path"_a);
+            m.def("read_scene", [](const std::string& path) { return atcg::IO::read_scene(path); }, "path"_a);
 
             m_intrinsics.def(py::init<>())
                 .def(py::init<const float, const float, const float, const float, const glm::vec2&>(),
@@ -288,8 +273,8 @@ void bindDataStructure(BindingContext& ctx)
 
             m_perspective_camera
                 .def(py::init<const atcg::CameraExtrinsics&, const atcg::CameraIntrinsics&>(),
-                     "camera_extrinsics"_a = atcg::CameraExtrinsics(),
-                     "camera_intrinsics"_a = atcg::CameraIntrinsics())
+                     py::arg_v("camera_extrinsics", atcg::CameraExtrinsics(), "CameraExtrinsics()"),
+                     py::arg_v("camera_intrinsics", atcg::CameraIntrinsics(), "CameraIntrinsics()"))
                 .def("setPosition", &atcg::PerspectiveCamera::setPosition, "position"_a)
                 .def("setView", &atcg::PerspectiveCamera::setView, "view"_a)
                 .def("setProjection", &atcg::PerspectiveCamera::setProjection, "projection"_a)
@@ -412,7 +397,7 @@ void bindDataStructure(BindingContext& ctx)
             m_jpeg_encoder
                 .def(py::init<bool, atcg::JPEGBackend>(),
                      "flip_vertically"_a = true,
-                     "backend"_a         = atcg::JPEGBackend::SOFTWARE)
+                     py::arg_v("backend", atcg::JPEGBackend::SOFTWARE, "JPEGBackend.SOFTWARE"))
                 .def("compress", &atcg::JPEGEncoder::compress, "img"_a);
 
             m_jpeg_decoder
@@ -421,7 +406,7 @@ void bindDataStructure(BindingContext& ctx)
                      "img_width"_a,
                      "img_height"_a,
                      "flip_vertically"_a = true,
-                     "backend"_a         = atcg::JPEGBackend::SOFTWARE)
+                     py::arg_v("backend", atcg::JPEGBackend::SOFTWARE, "JPEGBackend.SOFTWARE"))
                 .def(
                     "decompressImages",
                     [](const atcg::ref_ptr<atcg::JPEGDecoder>& self, const std::vector<py::bytes>& jpeg_files)

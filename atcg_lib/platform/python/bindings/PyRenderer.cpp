@@ -311,7 +311,8 @@ void bindRenderer(BindingContext& ctx)
                     { atcg::SystemRegistry::instance()->getSystem<atcg::ShaderManagerSystem>()->setShaderPath(path); },
                     "path"_a)
                 .def("getShaderPath",
-                     []() {
+                     []()
+                     {
                          return atcg::SystemRegistry::instance()
                              ->getSystem<atcg::ShaderManagerSystem>()
                              ->getShaderPath()
@@ -535,10 +536,7 @@ void bindRenderer(BindingContext& ctx)
                     "create",
                     [](const atcg::TextureSpecification& spec) { return atcg::TextureCube::create(spec); },
                     "specification"_a)
-                .def_static(
-                    "create",
-                    [](const torch::Tensor& img) { return atcg::TextureCube::create(img); },
-                    "img"_a);
+                .def_static("create", [](const torch::Tensor& img) { return atcg::TextureCube::create(img); }, "img"_a);
 
             m_texture_array
                 .def_static(
@@ -574,7 +572,7 @@ void bindRenderer(BindingContext& ctx)
             m_framebuffer_texture_specification.def(py::init<>())
                 .def(py::init<atcg::TextureSpecification, atcg::TextureType>(),
                      "spec"_a,
-                     "type"_a = atcg::TextureType::TEXTURE_2D)
+                     py::arg_v("type", atcg::TextureType::TEXTURE_2D, "TextureType.TEXTURE_2D"))
                 .def_readwrite("spec", &atcg::FramebufferTextureSpecification::spec)
                 .def_readwrite("type", &atcg::FramebufferTextureSpecification::type);
 
@@ -717,7 +715,8 @@ void bindRenderer(BindingContext& ctx)
             m_index_buffer.def(py::init<>())
                 .def(py::init<size_t>(), "count"_a)
                 .def(py::init(
-                         [](py::array_t<uint32_t, py::array::c_style | py::array::forcecast> indices) {
+                         [](py::array_t<uint32_t, py::array::c_style | py::array::forcecast> indices)
+                         {
                              return atcg::make_ref<atcg::IndexBuffer>(indices.data(),
                                                                       static_cast<size_t>(indices.size()));
                          }),
