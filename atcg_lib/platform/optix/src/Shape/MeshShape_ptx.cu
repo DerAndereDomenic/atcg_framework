@@ -77,6 +77,8 @@ extern "C" __global__ void __closesthit__mesh()
         glm::vec3 tangent = (1.0f - si->barys.x - si->barys.y) * T0 + si->barys.x * T1 + si->barys.y * T2;
         tangent           = glm::normalize(tangent);
 
+        tangent = glm::normalize(cuda2glm(optixTransformNormalFromObjectToWorldSpace(glm2cuda(tangent))));
+
         glm::vec3 bitangent = glm::normalize(glm::cross(si->normal, tangent));
 
         si->dx_du = tangent;
