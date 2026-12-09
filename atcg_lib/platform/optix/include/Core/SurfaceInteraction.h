@@ -44,6 +44,8 @@ struct SurfaceInteraction : public Interaction
     glm::vec2 uv;
     glm::vec3 dx_du;
     glm::vec3 dx_dv;
+    glm::vec3 dn_du = glm::vec3(0.0f);    // Derivative of the shading normal w.r.t. a unit step along dx_du
+    glm::vec3 dn_dv = glm::vec3(0.0f);    // Derivative of the shading normal w.r.t. a unit step along dx_dv
     uint32_t primitive_idx;
     uint32_t entity_id;
 
