@@ -30,6 +30,29 @@ interpolateEdgeUV(const atcg::MeshSamplerData* data, const int32_t face, const g
 
     return (1.0f - t) * data->uvs[uv_index_0] + t * data->uvs[uv_index_1];
 }
+
+// Returns the world space direction inside the plane of the given face that is orthogonal to the edge and points away
+// from the face, i.e., away from the vertex of the face that is not part of the edge.
+ATCG_DEVICE ATCG_INLINE glm::vec3 computeEdgeOutward(const atcg::MeshSamplerData* data,
+                                                     const int32_t face,
+                                                     const glm::u32vec2& edge,
+                                                     const glm::vec3& world_position,
+                                                     const glm::vec3& world_tangent)
+{
+    glm::u32vec3 face_vertex_indices = data->faces_3d[face];
+
+    uint32_t opposite_index =
+        (face_vertex_indices.x != edge.x && face_vertex_indices.x != edge.y)   ? face_vertex_indices.x
+        : (face_vertex_indices.y != edge.x && face_vertex_indices.y != edge.y) ? face_vertex_indices.y
+                                                                               : face_vertex_indices.z;
+
+    glm::vec3 opposite = glm::vec3(data->local_to_world * glm::vec4(data->positions[opposite_index], 1));
+
+    glm::vec3 to_opposite = opposite - world_position;
+    glm::vec3 inward      = to_opposite - world_tangent * glm::dot(to_opposite, world_tangent);
+
+    return -glm::normalize(inward);
+}
 }    // namespace detail
 
 extern "C" __device__ atcg::ShapeSampleResult __direct_callable__sample_point_mesh(atcg::PCG32& rng)
@@ -168,6 +191,13 @@ extern "C" __device__ atcg::EdgeSampleResult __direct_callable__sample_edge_mesh
         glm::vec3 local_normal = glm::cross(p1 - p0, p2 - p0);
         result.normal_right    = glm::normalize(glm::transpose(glm::mat3(sbt_data->world_to_local)) * local_normal);
         result.uvs_right       = detail::interpolateEdgeUV(sbt_data, face_indices.y, vertex_indices, edge_barys);
+    }
+
+    // The outward direction is only well defined for boundary edges (exactly one adjacent face)
+    if(result.valid_left != result.valid_right)
+    {
+        int32_t valid_face = result.valid_left ? face_indices.x : face_indices.y;
+        result.outward     = detail::computeEdgeOutward(sbt_data, valid_face, vertex_indices, position, tangent);
     }
 
     // Assemble sampling result

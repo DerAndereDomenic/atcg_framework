@@ -92,6 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Key presses with Ctrl held (shortcuts) are no longer blocked by focused ImGui windows, unless text is typed
 - Added `ComponentCopier` to define how components are copied, e.g. to give copies their own camera, instance buffers or script behavior
 - Edge samples of mesh shape samplers now return the uv coordinates of the sample in both adjacent faces (`uvs_left`, `uvs_right`)
+- Edge samples of boundary edges now return the in-plane direction pointing away from the adjacent face (`outward`)
+- Surface interactions of meshes now contain the derivatives of the shading normal along the tangent frame (`dn_du`, `dn_dv`)
 - Added python bindings for:
   - core: `Window`, `Input` and key codes, a `Log` submodule, path functions, `EventType`/`EventCategory`, `FileDroppedEvent`, and the remaining `Application`/`Layer` methods
   - math: buffer protocol, operators and indexing for the glm types

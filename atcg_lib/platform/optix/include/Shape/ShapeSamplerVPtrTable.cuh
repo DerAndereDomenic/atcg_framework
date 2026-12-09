@@ -27,6 +27,7 @@ struct EdgeSampleResult
     bool valid_left     = false;
     bool valid_right    = false;
     glm::vec3 tangent;
+    glm::vec3 outward = glm::vec3(0.0f);    // Boundary edges only: in-plane normal pointing away from the valid face
     float pdf_dl;
 
     ATCG_DEVICE ATCG_INLINE bool isBoundaryEdge() const { return !valid_left || !valid_right; }
