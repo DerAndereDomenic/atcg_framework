@@ -75,9 +75,11 @@ extern "C" __global__ void __closesthit__mesh()
         const glm::vec3 T2 = sbt_data.tangents[triangle_tangent_indices.z];
 
         glm::vec3 tangent = (1.0f - si->barys.x - si->barys.y) * T0 + si->barys.x * T1 + si->barys.y * T2;
-        tangent           = glm::normalize(tangent);
 
-        tangent = glm::normalize(cuda2glm(optixTransformNormalFromObjectToWorldSpace(glm2cuda(tangent))));
+        tangent = cuda2glm(optixTransformNormalFromObjectToWorldSpace(glm2cuda(tangent)));
+
+        // renormalize after interpolation
+        tangent = glm::normalize(tangent - glm::dot(tangent, si->normal) * si->normal);
 
         glm::vec3 bitangent = glm::normalize(glm::cross(si->normal, tangent));
 
