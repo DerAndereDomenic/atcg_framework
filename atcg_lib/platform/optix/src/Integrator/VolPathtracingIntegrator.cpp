@@ -115,7 +115,8 @@ void VolPathtracingIntegrator::generateRays(Dictionary& in_out_dictionary)
                       width,
                       height,
                       1,
-                      torch_stream);    // depth
+                      torch_stream,
+                      false);    // depth
 
     torch::Tensor output_tensor = _optix_scene->getSensor()->getFilm()->develop();
     in_out_dictionary.setValue("output", output_tensor);
