@@ -59,7 +59,7 @@ Window::Window(const WindowProps& props)
         pos_y = monitorY + (videoMode->height - _data.height) / 2;
     }
 
-    glfwSetWindowPos((GLFWwindow*)window, pos_x, pos_y);
+    setPosition(glm::vec2(pos_x, pos_y));
 
     glfwSetWindowUserPointer((GLFWwindow*)window, &_data);
 
@@ -192,7 +192,7 @@ Window::Window(const WindowProps& props)
         icon.pixels = pixels;
 
         // Set the icon for the GLFW window
-        glfwSetWindowIcon((GLFWwindow*)window, 1, &icon);
+        if(glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) glfwSetWindowIcon((GLFWwindow*)window, 1, &icon);
 
         // Free the loaded image data
         stbi_image_free(pixels);
@@ -310,15 +310,16 @@ void Window::toggleFullscreen()
 
 glm::vec2 Window::getPosition() const
 {
-    int x;
-    int y;
-    glfwGetWindowPos((GLFWwindow*)_context->getContextHandle(), &x, &y);
+    int x = 0;
+    int y = 0;
+    if(glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) glfwGetWindowPos((GLFWwindow*)_context->getContextHandle(), &x, &y);
     return glm::vec2(x, y);
 }
 
 void Window::setPosition(const glm::vec2& position)
 {
-    glfwSetWindowPos((GLFWwindow*)_context->getContextHandle(), (int)position.x, (int)position.y);
+    if(glfwGetPlatform() != GLFW_PLATFORM_WAYLAND)
+        glfwSetWindowPos((GLFWwindow*)_context->getContextHandle(), (int)position.x, (int)position.y);
 }
 
 bool Window::isDecorated() const
