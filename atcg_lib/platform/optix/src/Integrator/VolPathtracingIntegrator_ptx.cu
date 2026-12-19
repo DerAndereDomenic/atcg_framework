@@ -212,6 +212,9 @@ extern "C" __global__ void __raygen__rg()
             // Next-event estimation
             do
             {
+                // Null surfaces (medium boundaries) do not contribute to NEE
+                if(si.bsdf->isNull()) break;
+
                 if(params.num_emitters == 0) break;
 
                 uint32_t emitter_index = rng.nextUint32() % params.num_emitters;
@@ -229,16 +232,70 @@ extern "C" __global__ void __raygen__rg()
                 emitter_sampling.pdf_dw *= emitter_selection_pdf;
                 emitter_sampling.radiance_weight_at_receiver /= emitter_selection_pdf;
 
-                bool occluded = atcg::traceOcclusion(params.handle,
-                                                     si.position,
-                                                     emitter_sampling.direction_to_light,
-                                                     1e-3f,
-                                                     emitter_sampling.distance_to_light - 1e-3f);
+                // Determine the medium the shadow ray starts in. If the light is on the same side as the incoming
+                // ray (reflection), it is the medium the path currently travels in. Otherwise (transmission), it is
+                // the medium on the other side of the surface.
+                float cos_theta_in    = glm::dot(si.normal, si.incoming_direction);
+                float cos_theta_light = glm::dot(si.normal, emitter_sampling.direction_to_light);
+                const atcg::MediumVPtrTable* start_medium =
+                    cos_theta_in * cos_theta_light < 0 ? camera_ray.ray.current_medium
+                                                       : (cos_theta_light < 0 ? si.inside_medium : si.outside_medium);
 
-                if(occluded)
+                // Only a single null boundary between the surface and the light is supported
+                atcg::SurfaceInteraction si_dummy;
+                atcg::traceWithDataPointer<atcg::SurfaceInteraction>(params.handle,
+                                                                     si.position,
+                                                                     emitter_sampling.direction_to_light,
+                                                                     1e-3f,
+                                                                     emitter_sampling.distance_to_light - 1e-3f,
+                                                                     &si_dummy,
+                                                                     params.surface_trace_params);
+
+                float transmittance_to_light = 1.0f;
+                if(si_dummy.isValid())
                 {
-                    break;
+                    if(!si_dummy.bsdf || !si_dummy.bsdf->isNull()) break;
+
+                    float remaining_distance = emitter_sampling.distance_to_light - si_dummy.incoming_distance;
+
+                    if(atcg::traceOcclusion(params.handle,
+                                            si_dummy.position,
+                                            emitter_sampling.direction_to_light,
+                                            1e-3f,
+                                            remaining_distance - 1e-3f))
+                    {
+                        break;
+                    }
+
+                    if(start_medium)
+                    {
+                        transmittance_to_light *= start_medium->evalTransmittance(si.position,
+                                                                                  emitter_sampling.direction_to_light,
+                                                                                  si_dummy.incoming_distance,
+                                                                                  rng);
+                    }
+
+                    // Medium behind the null boundary
+                    const atcg::MediumVPtrTable* next_medium =
+                        glm::dot(si_dummy.normal, emitter_sampling.direction_to_light) < 0 ? si_dummy.inside_medium
+                                                                                           : si_dummy.outside_medium;
+                    if(next_medium)
+                    {
+                        transmittance_to_light *= next_medium->evalTransmittance(si_dummy.position,
+                                                                                 emitter_sampling.direction_to_light,
+                                                                                 remaining_distance,
+                                                                                 rng);
+                    }
                 }
+                else if(start_medium)
+                {
+                    transmittance_to_light *= start_medium->evalTransmittance(si.position,
+                                                                              emitter_sampling.direction_to_light,
+                                                                              emitter_sampling.distance_to_light,
+                                                                              rng);
+                }
+
+                if(transmittance_to_light == 0.0f) break;
 
                 atcg::BSDFEvalResult bsdf_result =
                     si.bsdf->evalBSDF(si, emitter_sampling.direction_to_light, wavelengths);
@@ -249,8 +306,8 @@ extern "C" __global__ void __raygen__rg()
                                        : bsdf_result.pdf_dw;
                 float mis_weight = atcg::BalanceHeuristic::apply(emitter_sampling.pdf_dw, bsdf_pdf);
 
-                radiance += mis_weight * camera_ray.importance * emitter_sampling.radiance_weight_at_receiver *
-                            bsdf_result.bsdf_value;
+                radiance += mis_weight * camera_ray.importance * transmittance_to_light *
+                            emitter_sampling.radiance_weight_at_receiver * bsdf_result.bsdf_value;
             } while(false);
 
             auto result = si.bsdf->sampleBSDF(si, wavelengths, rng);
