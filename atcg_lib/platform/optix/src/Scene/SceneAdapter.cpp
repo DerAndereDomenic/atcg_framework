@@ -110,6 +110,23 @@ void SceneAdapter::prepareComponent<MeshRenderComponent>(const atcg::ref_ptr<Opt
         }
     }
 
+    // Register the shape as medium container to determine the outside medium of other shapes
+    if(new_entity.hasComponent<MediumComponent>())
+    {
+        glm::mat4 model = transform.getModel();
+
+        OptixScene::MediumContainer container;
+        container.entity_id  = new_entity.entity_handle();
+        container.medium     = new_entity.getComponent<MediumComponent>().medium;
+        container.local_aabb = geometry.graph()->getBoundingBox();
+        container.inv_model  = glm::inverse(model);
+
+        glm::vec3 extent = container.local_aabb.max - container.local_aabb.min;
+        container.volume = extent.x * extent.y * extent.z * glm::abs(glm::determinant(glm::mat3(model)));
+
+        result->_medium_containers.push_back(container);
+    }
+
     new_entity.addComponent<ShapeComponent>(shape);
     new_entity.addComponent<BSDFComponent>(bsdf);
     new_entity.addComponent<TransformComponent>(transform);
@@ -504,7 +521,12 @@ SceneAdapter::apply(const atcg::ref_ptr<Scene>& scene, const uint32_t width, con
 
         if(entity.hasComponent<TransformComponent>())
         {
-            shape_data.setValue("transform", entity.getComponent<TransformComponent>().getModel());
+            auto& transform = entity.getComponent<TransformComponent>();
+            shape_data.setValue("transform", transform.getModel());
+
+            // The outside medium is the innermost medium that contains the position of this shape
+            auto outside_medium = result->findEnclosingMedium(transform.getPosition(), entity.entity_handle());
+            shape_data.setValue("outside_medium", outside_medium);
         }
 
         if(entity.hasComponent<MediumComponent>())
