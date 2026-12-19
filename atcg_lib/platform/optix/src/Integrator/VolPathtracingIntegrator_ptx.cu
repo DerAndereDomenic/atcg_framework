@@ -155,6 +155,8 @@ extern "C" __global__ void __raygen__rg()
         return;
     }
 
+    camera_ray.ray.current_medium = params.camera_medium;
+
     atcg::SampledSpectrum radiance(0);
     atcg::SampledWavelengths wavelengths = atcg::SampledWavelengths::sampleSpectrum(rng.nextFloat(), 380.0f, 780.0f);
     int32_t entity_id                    = -1;
