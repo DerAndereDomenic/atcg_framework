@@ -90,10 +90,6 @@ extern "C" __global__ void __raygen__rg()
                 // NEE
                 do
                 {
-                    if(!si.bsdf || (int)(si.bsdf->flags & atcg::BSDFComponentType::NullTransmission) == 0)
-                    {
-                        break;
-                    }
                     if(params.num_emitters == 0) break;
 
                     uint32_t emitter_index = rng.nextUint32() % params.num_emitters;
@@ -116,41 +112,40 @@ extern "C" __global__ void __raygen__rg()
                                                                          mi.position,
                                                                          emitter_sampling.direction_to_light,
                                                                          0.0f,
-                                                                         1e16f,
+                                                                         emitter_sampling.distance_to_light - 1e-3f,
                                                                          &si_dummy,
                                                                          params.surface_trace_params);
 
-                    if(!si_dummy.isValid())
+                    float max_distance = emitter_sampling.distance_to_light;
+                    if(si_dummy.isValid())
                     {
-                        // Should not happen because we are inside the geometry
-                        break;
-                    }
+                        if(!si_dummy.bsdf || !si_dummy.bsdf->isNull()) break;
 
-                    bool occluded =
-                        atcg::traceOcclusion(params.handle,
-                                             si_dummy.position,
-                                             emitter_sampling.direction_to_light,
-                                             1e-3f,
-                                             emitter_sampling.distance_to_light - si_dummy.incoming_distance - 1e-3f);
+                        if(atcg::traceOcclusion(params.handle,
+                                                si_dummy.position,
+                                                emitter_sampling.direction_to_light,
+                                                1e-3f,
+                                                emitter_sampling.distance_to_light - si_dummy.incoming_distance -
+                                                    1e-3f))
+                        {
+                            break;
+                        }
 
-                    if(occluded)
-                    {
-                        break;
+                        max_distance = si_dummy.incoming_distance;
                     }
 
                     float transmittance_to_light =
                         camera_ray.ray.current_medium->evalTransmittance(mi.position,
                                                                          emitter_sampling.direction_to_light,
-                                                                         si_dummy.incoming_distance,
+                                                                         max_distance,
                                                                          rng);
 
                     auto phase_result = camera_ray.ray.current_medium->phase_function->evalPhaseFunction(
                         mi,
                         emitter_sampling.direction_to_light);
-                    float phase_pdf    = phase_result.pdf_dw;
-                    float sampling_pdf = (int)(emitter->flags & atcg::EmitterFlags::InfinitesimalSize) != 0
-                                             ? 0.0f
-                                             : phase_pdf;    // * transmittance_to_light;
+                    float phase_pdf = phase_result.pdf_dw;
+                    float sampling_pdf =
+                        (int)(emitter->flags & atcg::EmitterFlags::InfinitesimalSize) != 0 ? 0.0f : phase_pdf;
 
                     float mis_weight = atcg::BalanceHeuristic::apply(emitter_sampling.pdf_dw, sampling_pdf);
 
@@ -176,10 +171,6 @@ extern "C" __global__ void __raygen__rg()
                 last_ai->pdf = phase_result.pdf_dw;
 
                 continue;
-            }
-            else
-            {
-                last_ai->setInvalid();    // Invalidate last_ai to prevent NEE for medium interactions
             }
         }
 
@@ -210,7 +201,8 @@ extern "C" __global__ void __raygen__rg()
             bool mis_valid              = last_ai->isValid();
             float emitter_selection_pdf = 1.0f / ((float)params.num_emitters);
             float emitter_sampling_pdf  = mis_valid ? si.emitter->evalLightSamplingPdf(last_ai, si) : 0.0f;
-            float mis_weight            = last_ai->pdf / (last_ai->pdf + emitter_sampling_pdf * emitter_selection_pdf);
+            float mis_weight =
+                atcg::BalanceHeuristic::apply(last_ai->pdf, emitter_sampling_pdf * emitter_selection_pdf);
             radiance += mis_weight * camera_ray.importance * si.emitter->evalLight(si, wavelengths);
         }
 
@@ -271,7 +263,7 @@ extern "C" __global__ void __raygen__rg()
                 eta *= result.eta;
                 next_ray_valid = true;
 
-                if((int)(result.flags & atcg::BSDFComponentType::NullTransmission) == 0)
+                if(!si.bsdf->isNull())
                 {
                     // If the sampled component is a null transmission, we don't want to count it because for NEE we
                     // need the last non-null-transportation interaction. This is a bit hacky but it works for now.
