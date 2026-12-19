@@ -31,6 +31,8 @@ struct VolPathtracingParams
 
     const SensorVPtrTable* sensor;
 
+    const MediumVPtrTable* camera_medium;
+
     bool use_rr;
     uint32_t max_depth;
     bool hide_emitters;

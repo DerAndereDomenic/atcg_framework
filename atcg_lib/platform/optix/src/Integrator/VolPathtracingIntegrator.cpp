@@ -88,6 +88,11 @@ void VolPathtracingIntegrator::generateRays(Dictionary& in_out_dictionary)
 
     params.sensor = _optix_scene->getSensor()->getVPtrTable();
 
+    // The camera can move without rebuilding the scene, so the camera medium is determined each frame
+    auto camera                         = _optix_scene->getSensor()->getCamera();
+    atcg::ref_ptr<Medium> camera_medium = camera ? _optix_scene->findEnclosingMedium(camera->getPosition()) : nullptr;
+    params.camera_medium                = camera_medium ? camera_medium->getVPtrTable() : nullptr;
+
     params.image_height = height;
     params.image_width  = width;
     params.handle       = _optix_scene->getIAS()->getTraversableHandle();

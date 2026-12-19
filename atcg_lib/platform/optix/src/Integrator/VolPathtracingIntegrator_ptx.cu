@@ -15,6 +15,131 @@ extern "C"
     __constant__ atcg::VolPathtracingParams params;
 }
 
+namespace detail
+{
+/**
+ * @brief Get the medium a ray enters when it leaves a surface in the given direction
+ *
+ * @param si The surface interaction
+ * @param dir The direction of the ray leaving the surface
+ *
+ * @return The medium on the side of the surface the ray points to
+ */
+ATCG_DEVICE ATCG_FORCE_INLINE const atcg::MediumVPtrTable* selectMedium(const atcg::SurfaceInteraction& si,
+                                                                        const glm::vec3& dir)
+{
+    return glm::dot(si.normal, dir) < 0 ? si.inside_medium : si.outside_medium;
+}
+
+/**
+ * @brief Check if an emitter has infinitesimal size (i.e., it can not be hit by sampling a direction)
+ *
+ * @param emitter The emitter
+ *
+ * @return True if the emitter has infinitesimal size
+ */
+ATCG_DEVICE ATCG_FORCE_INLINE bool isInfinitesimal(const atcg::EmitterVPtrTable* emitter)
+{
+    return (int)(emitter->flags & atcg::EmitterFlags::InfinitesimalSize) != 0;
+}
+
+/**
+ * @brief Select an emitter uniformly at random and sample a direction towards it. The emitter selection pdf is
+ * already included in the sampling result.
+ *
+ * @param it The interaction to sample from
+ * @param skip_emitter An emitter that should not be sampled (e.g. the emitter the interaction lies on)
+ * @param wavelengths The sampled wavelengths
+ * @param rng The rng
+ * @param emitter The selected emitter
+ * @param sample The emitter sampling result
+ *
+ * @return True if a valid sample was generated
+ */
+ATCG_DEVICE ATCG_FORCE_INLINE bool sampleEmitter(const atcg::AnyInteraction& it,
+                                                 const atcg::EmitterVPtrTable* skip_emitter,
+                                                 const atcg::SampledWavelengths& wavelengths,
+                                                 atcg::PCG32& rng,
+                                                 const atcg::EmitterVPtrTable*& emitter,
+                                                 atcg::EmitterSamplingResult& sample)
+{
+    if(params.num_emitters == 0) return false;
+
+    uint32_t emitter_index      = rng.nextUint32() % params.num_emitters;
+    float emitter_selection_pdf = 1.0f / ((float)params.num_emitters);
+
+    emitter = params.emitters[emitter_index];
+    if(emitter == skip_emitter) return false;
+
+    sample = emitter->sampleLight(it, wavelengths, rng);
+    if(sample.pdf_dw == 0) return false;
+
+    sample.pdf_dw *= emitter_selection_pdf;
+    sample.radiance_weight_at_receiver /= emitter_selection_pdf;
+
+    return true;
+}
+
+/**
+ * @brief Evaluate the transmittance along a shadow ray towards a sampled emitter. At most a single null boundary
+ * between the origin and the light is supported.
+ *
+ * @param origin The origin of the shadow ray
+ * @param sample The emitter sampling result
+ * @param tmin The minimum ray distance
+ * @param start_medium The medium the shadow ray starts in (nullptr for vacuum)
+ * @param rng The rng
+ *
+ * @return The transmittance (0 if occluded)
+ */
+__device__ ATCG_FORCE_INLINE float evalShadowTransmittance(const glm::vec3& origin,
+                                                           const atcg::EmitterSamplingResult& sample,
+                                                           float tmin,
+                                                           const atcg::MediumVPtrTable* start_medium,
+                                                           atcg::PCG32& rng)
+{
+    const glm::vec3& dir = sample.direction_to_light;
+
+    atcg::SurfaceInteraction si_boundary;
+    atcg::traceWithDataPointer<atcg::SurfaceInteraction>(params.handle,
+                                                         origin,
+                                                         dir,
+                                                         tmin,
+                                                         sample.distance_to_light - 1e-3f,
+                                                         &si_boundary,
+                                                         params.surface_trace_params);
+
+    if(!si_boundary.isValid())
+    {
+        return start_medium ? start_medium->evalTransmittance(origin, dir, sample.distance_to_light, rng) : 1.0f;
+    }
+
+    // Only a null boundary lets light pass
+    if(!si_boundary.bsdf || !si_boundary.bsdf->isNull()) return 0.0f;
+
+    float remaining_distance = sample.distance_to_light - si_boundary.incoming_distance;
+    if(atcg::traceOcclusion(params.handle, si_boundary.position, dir, 1e-3f, remaining_distance - 1e-3f))
+    {
+        return 0.0f;
+    }
+
+    float transmittance = 1.0f;
+    if(start_medium)
+    {
+        transmittance *= start_medium->evalTransmittance(origin, dir, si_boundary.incoming_distance, rng);
+    }
+
+    // Medium behind the null boundary
+    const atcg::MediumVPtrTable* next_medium = selectMedium(si_boundary, dir);
+    if(next_medium)
+    {
+        transmittance *= next_medium->evalTransmittance(si_boundary.position, dir, remaining_distance, rng);
+    }
+
+    return transmittance;
+}
+}    // namespace detail
+
 extern "C" __global__ void __raygen__rg()
 {
     uint3 launch_idx = optixGetLaunchIndex();
@@ -29,6 +154,8 @@ extern "C" __global__ void __raygen__rg()
     {
         return;
     }
+
+    camera_ray.ray.current_medium = params.camera_medium;
 
     atcg::SampledSpectrum radiance(0);
     atcg::SampledWavelengths wavelengths = atcg::SampledWavelengths::sampleSpectrum(rng.nextFloat(), 380.0f, 780.0f);
@@ -90,69 +217,22 @@ extern "C" __global__ void __raygen__rg()
                 // NEE
                 do
                 {
-                    if(!si.bsdf || (int)(si.bsdf->flags & atcg::BSDFComponentType::NullTransmission) == 0)
-                    {
-                        break;
-                    }
-                    if(params.num_emitters == 0) break;
+                    const atcg::EmitterVPtrTable* emitter;
+                    atcg::EmitterSamplingResult emitter_sampling;
+                    if(!detail::sampleEmitter(mi, nullptr, wavelengths, rng, emitter, emitter_sampling)) break;
 
-                    uint32_t emitter_index = rng.nextUint32() % params.num_emitters;
-
-                    float emitter_selection_pdf = 1.0f / ((float)params.num_emitters);
-
-                    const atcg::EmitterVPtrTable* emitter = params.emitters[emitter_index];
-
-                    atcg::EmitterSamplingResult emitter_sampling = emitter->sampleLight(mi, wavelengths, rng);
-
-                    if(emitter_sampling.pdf_dw == 0)
-                    {
-                        break;
-                    }
-                    emitter_sampling.pdf_dw *= emitter_selection_pdf;
-                    emitter_sampling.radiance_weight_at_receiver /= emitter_selection_pdf;
-
-                    atcg::SurfaceInteraction si_dummy;
-                    atcg::traceWithDataPointer<atcg::SurfaceInteraction>(params.handle,
-                                                                         mi.position,
-                                                                         emitter_sampling.direction_to_light,
-                                                                         0.0f,
-                                                                         1e16f,
-                                                                         &si_dummy,
-                                                                         params.surface_trace_params);
-
-                    if(!si_dummy.isValid())
-                    {
-                        // Should not happen because we are inside the geometry
-                        break;
-                    }
-
-                    bool occluded =
-                        atcg::traceOcclusion(params.handle,
-                                             si_dummy.position,
-                                             emitter_sampling.direction_to_light,
-                                             1e-3f,
-                                             emitter_sampling.distance_to_light - si_dummy.incoming_distance - 1e-3f);
-
-                    if(occluded)
-                    {
-                        break;
-                    }
-
-                    float transmittance_to_light =
-                        camera_ray.ray.current_medium->evalTransmittance(mi.position,
-                                                                         emitter_sampling.direction_to_light,
-                                                                         si_dummy.incoming_distance,
-                                                                         rng);
+                    float transmittance_to_light = detail::evalShadowTransmittance(mi.position,
+                                                                                   emitter_sampling,
+                                                                                   0.0f,
+                                                                                   camera_ray.ray.current_medium,
+                                                                                   rng);
+                    if(transmittance_to_light == 0.0f) break;
 
                     auto phase_result = camera_ray.ray.current_medium->phase_function->evalPhaseFunction(
                         mi,
                         emitter_sampling.direction_to_light);
-                    float phase_pdf    = phase_result.pdf_dw;
-                    float sampling_pdf = (int)(emitter->flags & atcg::EmitterFlags::InfinitesimalSize) != 0
-                                             ? 0.0f
-                                             : phase_pdf;    // * transmittance_to_light;
-
-                    float mis_weight = atcg::BalanceHeuristic::apply(emitter_sampling.pdf_dw, sampling_pdf);
+                    float phase_pdf  = detail::isInfinitesimal(emitter) ? 0.0f : phase_result.pdf_dw;
+                    float mis_weight = atcg::BalanceHeuristic::apply(emitter_sampling.pdf_dw, phase_pdf);
 
                     radiance += mis_weight * camera_ray.importance * transmittance_to_light *
                                 phase_result.phase_function_value * emitter_sampling.radiance_weight_at_receiver;
@@ -176,10 +256,6 @@ extern "C" __global__ void __raygen__rg()
                 last_ai->pdf = phase_result.pdf_dw;
 
                 continue;
-            }
-            else
-            {
-                last_ai->setInvalid();    // Invalidate last_ai to prevent NEE for medium interactions
             }
         }
 
@@ -210,7 +286,8 @@ extern "C" __global__ void __raygen__rg()
             bool mis_valid              = last_ai->isValid();
             float emitter_selection_pdf = 1.0f / ((float)params.num_emitters);
             float emitter_sampling_pdf  = mis_valid ? si.emitter->evalLightSamplingPdf(last_ai, si) : 0.0f;
-            float mis_weight            = last_ai->pdf / (last_ai->pdf + emitter_sampling_pdf * emitter_selection_pdf);
+            float mis_weight =
+                atcg::BalanceHeuristic::apply(last_ai->pdf, emitter_sampling_pdf * emitter_selection_pdf);
             radiance += mis_weight * camera_ray.importance * si.emitter->evalLight(si, wavelengths);
         }
 
@@ -220,45 +297,33 @@ extern "C" __global__ void __raygen__rg()
             // Next-event estimation
             do
             {
-                if(params.num_emitters == 0) break;
+                // Null surfaces (medium boundaries) do not contribute to NEE
+                if(si.bsdf->isNull()) break;
 
-                uint32_t emitter_index = rng.nextUint32() % params.num_emitters;
+                const atcg::EmitterVPtrTable* emitter;
+                atcg::EmitterSamplingResult emitter_sampling;
+                if(!detail::sampleEmitter(si, si.emitter, wavelengths, rng, emitter, emitter_sampling)) break;
 
-                float emitter_selection_pdf = 1.0f / ((float)params.num_emitters);
+                // Determine the medium the shadow ray starts in. If the light is on the same side as the incoming
+                // ray (reflection), it is the medium the path currently travels in. Otherwise (transmission), it is
+                // the medium on the other side of the surface.
+                const glm::vec3& dir_to_light = emitter_sampling.direction_to_light;
+                bool is_reflection = glm::dot(si.normal, si.incoming_direction) * glm::dot(si.normal, dir_to_light) < 0;
+                const atcg::MediumVPtrTable* start_medium =
+                    is_reflection ? camera_ray.ray.current_medium : detail::selectMedium(si, dir_to_light);
 
-                const atcg::EmitterVPtrTable* emitter = params.emitters[emitter_index];
+                float transmittance_to_light =
+                    detail::evalShadowTransmittance(si.position, emitter_sampling, 1e-3f, start_medium, rng);
+                if(transmittance_to_light == 0.0f) break;
 
-                if(si.emitter == emitter) break;
+                atcg::BSDFEvalResult bsdf_result = si.bsdf->evalBSDF(si, dir_to_light, wavelengths);
 
-                atcg::EmitterSamplingResult emitter_sampling = emitter->sampleLight(si, wavelengths, rng);
-
-                if(emitter_sampling.pdf_dw == 0) break;
-
-                emitter_sampling.pdf_dw *= emitter_selection_pdf;
-                emitter_sampling.radiance_weight_at_receiver /= emitter_selection_pdf;
-
-                bool occluded = atcg::traceOcclusion(params.handle,
-                                                     si.position,
-                                                     emitter_sampling.direction_to_light,
-                                                     1e-3f,
-                                                     emitter_sampling.distance_to_light - 1e-3f);
-
-                if(occluded)
-                {
-                    break;
-                }
-
-                atcg::BSDFEvalResult bsdf_result =
-                    si.bsdf->evalBSDF(si, emitter_sampling.direction_to_light, wavelengths);
-
-                float bsdf_pdf   = (int)(emitter->flags & atcg::EmitterFlags::InfinitesimalSize) != 0 ||
-                                           (int)(bsdf_result.flags & atcg::BSDFComponentType::AnyDelta) != 0
-                                       ? 0.0f
-                                       : bsdf_result.pdf_dw;
+                bool is_delta    = (int)(bsdf_result.flags & atcg::BSDFComponentType::AnyDelta) != 0;
+                float bsdf_pdf   = detail::isInfinitesimal(emitter) || is_delta ? 0.0f : bsdf_result.pdf_dw;
                 float mis_weight = atcg::BalanceHeuristic::apply(emitter_sampling.pdf_dw, bsdf_pdf);
 
-                radiance += mis_weight * camera_ray.importance * emitter_sampling.radiance_weight_at_receiver *
-                            bsdf_result.bsdf_value;
+                radiance += mis_weight * camera_ray.importance * transmittance_to_light *
+                            emitter_sampling.radiance_weight_at_receiver * bsdf_result.bsdf_value;
             } while(false);
 
             auto result = si.bsdf->sampleBSDF(si, wavelengths, rng);
@@ -271,7 +336,7 @@ extern "C" __global__ void __raygen__rg()
                 eta *= result.eta;
                 next_ray_valid = true;
 
-                if((int)(result.flags & atcg::BSDFComponentType::NullTransmission) == 0)
+                if(!si.bsdf->isNull())
                 {
                     // If the sampled component is a null transmission, we don't want to count it because for NEE we
                     // need the last non-null-transportation interaction. This is a bit hacky but it works for now.
@@ -291,7 +356,7 @@ extern "C" __global__ void __raygen__rg()
                 // Only change the medium if we have a transmission...
                 if(cos_theta_curr_ray * cos_theta_next_ray > 0)
                 {
-                    camera_ray.ray.current_medium = cos_theta_next_ray < 0 ? si.inside_medium : si.outside_medium;
+                    camera_ray.ray.current_medium = detail::selectMedium(si, camera_ray.ray.direction);
                 }
             }
         }
