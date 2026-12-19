@@ -7,8 +7,12 @@
 #include <Shape/IAS.h>
 #include <Emitter/EnvironmentEmitter.h>
 #include <Sensor/Sensor.h>
+#include <Medium/Medium.h>
+#include <DataStructure/BoundingBox.h>
 
 #include <Scene/Scene.h>
+
+#include <limits>
 
 namespace atcg
 {
@@ -88,8 +92,54 @@ public:
         return _shape_instance_data;
     }
 
+    /**
+     * @brief Find the medium a point lies in.
+     * A point is considered inside a medium if it lies inside the (oriented) bounding box of the shape enclosing the
+     * medium. If multiple bounding boxes contain the point, the medium with the smallest bounding box (the innermost
+     * medium) is returned.
+     *
+     * @param point The point in world space
+     * @param exclude_entity_id The entity id of a shape that should not be considered (e.g. the shape the point
+     * belongs to)
+     *
+     * @return The medium or nullptr if the point does not lie inside a medium
+     */
+    ATCG_INLINE atcg::ref_ptr<Medium>
+    findEnclosingMedium(const glm::vec3& point, uint32_t exclude_entity_id = std::numeric_limits<uint32_t>::max()) const
+    {
+        atcg::ref_ptr<Medium> result = nullptr;
+        float min_volume             = std::numeric_limits<float>::max();
+        for(const auto& container: _medium_containers)
+        {
+            if(container.entity_id == exclude_entity_id) continue;
+
+            glm::vec3 local_point = glm::vec3(container.inv_model * glm::vec4(point, 1.0f));
+            if(!atcg::Utils::insideBoundingBox(local_point, container.local_aabb)) continue;
+
+            if(container.volume < min_volume)
+            {
+                min_volume = container.volume;
+                result     = container.medium;
+            }
+        }
+
+        return result;
+    }
+
 private:
     friend class SceneAdapter;
+
+    /**
+     * @brief A shape that encloses a medium. Used to determine in which medium a point lies.
+     */
+    struct MediumContainer
+    {
+        uint32_t entity_id;              ///< The entity id of the shape inside the OptixScene
+        atcg::ref_ptr<Medium> medium;    ///< The medium inside the shape
+        atcg::BoundingBox local_aabb;    ///< The bounding box of the shape in object space
+        glm::mat4 inv_model;             ///< The inverse model matrix of the shape
+        float volume;                    ///< The world space volume of the (oriented) bounding box
+    };
 
     std::vector<atcg::ref_ptr<ShapeInstance>> _shapes;
 
@@ -101,5 +151,7 @@ private:
     atcg::ref_ptr<Sensor> _sensor;
 
     atcg::ref_ptr<InstanceAccelerationStructure> _ias;
+
+    std::vector<MediumContainer> _medium_containers;
 };
 }    // namespace atcg
